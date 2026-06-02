@@ -26,38 +26,16 @@ export async function POST(request: Request) {
       let text = t.text.replace(/\n/g, ' ').trim();
       currentEnd = t.offset + t.duration;
 
-      // Split text if it contains sentence boundaries (e.g. "...time. In...")
-      const parts = text.split(/(?<=[.!?])\s+(?=[A-Z])/);
+      currentSentence += (currentSentence ? " " : "") + text;
 
-      if (parts.length === 1) {
-        currentSentence += (currentSentence ? " " : "") + text;
-        if (/[.!?]$/.test(text) || currentSentence.split(' ').length > 20) {
-          sentences.push({
-            text: currentSentence,
-            offset: currentOffset / 1000,
-            duration: (currentEnd - currentOffset) / 1000
-          });
-          currentSentence = "";
-        }
-      } else {
-        for (let i = 0; i < parts.length; i++) {
-          const part = parts[i];
-          currentSentence += (currentSentence ? " " : "") + part;
-
-          if (i < parts.length - 1 || /[.!?]$/.test(part) || currentSentence.split(' ').length > 20) {
-            let approxEnd = currentEnd;
-            if (i < parts.length - 1) {
-              approxEnd = t.offset + (t.duration * (part.length / text.length));
-            }
-            sentences.push({
-              text: currentSentence,
-              offset: currentOffset / 1000,
-              duration: (approxEnd - currentOffset) / 1000
-            });
-            currentSentence = "";
-            currentOffset = approxEnd;
-          }
-        }
+      // Đóng gói thành 1 câu khi gặp dấu chấm/hỏi/than HOẶC khi câu quá dài (không có dấu câu)
+      if (/[.!?]$/.test(text) || currentSentence.split(' ').length > 45) {
+        sentences.push({
+          text: currentSentence,
+          offset: currentOffset / 1000,
+          duration: (currentEnd - currentOffset) / 1000
+        });
+        currentSentence = "";
       }
     }
 

@@ -119,7 +119,13 @@ function StudyContent() {
         if (isAutoPause && transcript[currentIndex]) {
           const seg = transcript[currentIndex];
           const nextSeg = transcript[currentIndex + 1];
-          const endTime = nextSeg ? nextSeg.offset : seg.offset + (seg.duration || 3);
+          let endTime = seg.offset + (seg.duration || 3);
+          
+          if (nextSeg) {
+            // Tăng khoảng cách cắt sớm lên 0.4s để tránh triệt để việc lẹm âm thanh
+            const maxEndTime = Math.max(seg.offset + 0.5, nextSeg.offset - 0.4);
+            endTime = Math.min(endTime, maxEndTime);
+          }
           
           if (currentTime >= endTime && player.getPlayerState() === 1) {
             player.pauseVideo();
@@ -127,15 +133,15 @@ function StudyContent() {
         } else if (!isAutoPause) {
           const activeIndex = transcript.findIndex((seg, idx) => {
             const nextSeg = transcript[idx + 1];
-            const endTime = nextSeg ? nextSeg.offset : seg.offset + (seg.duration || 3);
-            return currentTime >= seg.offset && currentTime < endTime;
+            const segEndTime = nextSeg ? nextSeg.offset : seg.offset + (seg.duration || 3);
+            return currentTime >= seg.offset && currentTime < segEndTime;
           });
           
           if (activeIndex !== -1 && activeIndex !== currentIndex) {
             setCurrentIndex(activeIndex);
           }
         }
-      }, 300);
+      }, 50);
     }
     return () => clearInterval(interval);
   }, [player, currentIndex, transcript, isAutoPause]);
@@ -176,14 +182,32 @@ function StudyContent() {
 
   const handleReplay = () => {
     if (player && transcript[currentIndex]) {
-      player.seekTo(transcript[currentIndex].offset, true);
+      player.seekTo(getSeekTime(currentIndex), true);
       player.playVideo();
     }
   };
 
-  // Global keydown for Spacebar to Play/Pause and Ctrl for Replay
+  // Global keydown for Spacebar to Play/Pause, and Ctrl+R for Replay
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Ctrl+R for replay works everywhere (even inside inputs)
+      if (e.ctrlKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        handleReplay();
+        return;
+      }
+      
+      // Ctrl+Space or Alt+Space for play/pause works everywhere (even inside inputs)
+      if ((e.ctrlKey || e.altKey) && e.code === 'Space') {
+        e.preventDefault();
+        if (player) {
+          const state = player.getPlayerState();
+          if (state === 1) player.pauseVideo();
+          else player.playVideo();
+        }
+        return;
+      }
+
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       
       if (e.code === 'Space') {
@@ -193,9 +217,6 @@ function StudyContent() {
           if (state === 1) player.pauseVideo();
           else player.playVideo();
         }
-      } else if (e.key === 'Control') {
-        e.preventDefault();
-        handleReplay();
       }
     };
     
@@ -214,13 +235,22 @@ function StudyContent() {
     if (title) setVideoTitle(title);
   };
 
+  const getSeekTime = (index: number) => {
+    const offset = transcript[index].offset;
+    if (index === 0) return offset;
+    // Start slightly before the official offset to ensure we don't miss the first word
+    return Math.max(0, offset - 0.2);
+  };
+
   const checkAnswer = () => {
     if (!transcript[currentIndex]) return;
     const actual = transcript[currentIndex].text;
     
     const normalize = (s: string) => s.toLowerCase().replace(/[^\w\s]/g, "").replace(/\s+/g, " ").trim();
+    const normalizedInput = normalize(userInput);
+    const normalizedActual = normalize(actual);
     
-    if (normalize(userInput) === normalize(actual)) {
+    if (normalizedInput === normalizedActual || normalizedInput.startsWith(normalizedActual + " ")) {
       setFeedback('correct');
     } else {
       setFeedback('incorrect');
@@ -233,7 +263,7 @@ function StudyContent() {
       setUserInput("");
       setFeedback('idle');
       if (player) {
-        player.seekTo(transcript[currentIndex + 1].offset, true);
+        player.seekTo(getSeekTime(currentIndex + 1), true);
         player.playVideo();
       }
     }
@@ -245,7 +275,7 @@ function StudyContent() {
       setUserInput("");
       setFeedback('idle');
       if (player) {
-        player.seekTo(transcript[currentIndex - 1].offset, true);
+        player.seekTo(getSeekTime(currentIndex - 1), true);
         player.playVideo();
       }
     }
@@ -443,7 +473,7 @@ function StudyContent() {
         </div>
 
         {/* Main Content Container */}
-        <div className="bg-[#2b2d31] border border-white/10 rounded-b-xl rounded-tr-xl p-6 shadow-2xl relative -mt-[1px]">
+        <div className="bg-[#2b2d31] border border-white/10 rounded-b-xl rounded-tr-xl p-6 shadow-2xl relative -mt-px">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
             
             {/* Left Column: Video */}
@@ -494,13 +524,20 @@ function StudyContent() {
                       <div className="relative mb-5 flex-1 min-h-[250px] flex flex-col">
                         <textarea
                           value={userInput}
-                          onChange={(e) => setUserInput(e.target.value)}
+                          onChange={(e) => {
+                            setUserInput(e.target.value);
+                            if (feedback !== 'idle') setFeedback('idle');
+                          }}
                           placeholder="Type what you hear..."
                           className="w-full flex-1 bg-transparent border border-zinc-600/50 rounded-lg p-5 text-xl text-zinc-200 focus:outline-none focus:border-zinc-400 transition-colors resize-none leading-relaxed"
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' && !e.shiftKey) {
                               e.preventDefault();
-                              checkAnswer();
+                              if (feedback !== 'idle') {
+                                handleNext();
+                              } else {
+                                checkAnswer();
+                              }
                             }
                           }}
                         />
@@ -548,7 +585,7 @@ function StudyContent() {
                               setUserInput("");
                               setFeedback('idle');
                               if (player) {
-                                player.seekTo(segment.offset, true);
+                                player.seekTo(getSeekTime(index), true);
                               }
                             }}
                           >
@@ -630,7 +667,7 @@ function StudyContent() {
                           setUserInput("");
                           setFeedback('idle');
                           if (player) {
-                            player.seekTo(segment.offset, true);
+                            player.seekTo(getSeekTime(index), true);
                             player.playVideo();
                           }
                         }}
